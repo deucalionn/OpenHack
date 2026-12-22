@@ -28,7 +28,7 @@ const completionSchema = z.object({
   choices: z.array(z.object({
     finish_reason: z.string().nullish(),
     message: z.object({
-      content: z.string().nullish(),
+      content: z.union([z.string(), z.array(z.object({ type: z.string().optional(), text: z.string().optional() }).passthrough())]).nullish(),
       refusal: z.string().nullish(),
       tool_calls: z.array(z.object({ id: z.string(), function: z.object({ name: z.string(), arguments: z.string().nullish() }) }).passthrough()).nullish(),
     }).passthrough(),
@@ -39,6 +39,16 @@ const completionSchema = z.object({
   }).passthrough().nullish(),
 });
 type Message = { role: string; content: string | null; tool_calls?: unknown[]; tool_call_id?: string };
+
+function extractMessageText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((part): part is { type?: string; text?: string } => !!part && typeof part === "object")
+    .filter(part => part.type !== "thinking" && typeof part.text === "string")
+    .map(part => part.text!)
+    .join("\n");
+}
 
 /** JSON from a reply that may wrap it in a code fence or add a sentence around it. */
 export function jsonFromText(text: string): unknown {
@@ -155,7 +165,8 @@ export class ChatCompletionsClient implements AgentClient {
       if (choice.finish_reason === "length") throw new Error(`${this.label} stopped before completing this pass; scan results are incomplete.`);
       const message = choice.message;
       const calls = message.tool_calls ?? [];
-      messages.push({ role: "assistant", content: message.content ?? null, ...(calls.length ? { tool_calls: calls } : {}) });
+      const messageText = extractMessageText(message.content);
+      messages.push({ role: "assistant", content: messageText || null, ...(calls.length ? { tool_calls: calls } : {}) });
       if (calls.length) {
         if (finishing) { options.onFinish?.("tool_limit"); throw new Error("Agent exceeded its tool budget."); }
         if (calls.length > 8) throw new Error("Agent requested too many tools in one step.");
@@ -176,14 +187,14 @@ export class ChatCompletionsClient implements AgentClient {
       }
       if (message.refusal) throw new Error("The model declined this pass; no complete scan was produced.");
       if (options.textResult) {
-        const text = message.content ?? "";
+        const text = messageText;
         if (!text.trim()) throw new Error(`${this.label} returned an empty answer.`);
         const result = options.schema.parse(options.textResult(text));
         options.onFinish?.(finishing ? "tool_limit" : "completed");
         return result;
       }
       try {
-        const result = options.schema.parse(jsonFromText(message.content ?? ""));
+        const result = options.schema.parse(jsonFromText(messageText));
         // A valid answer is a finished review, even on the final no-tools step
         // (as in the OpenAI Responses client). Only asking for more tools then is
         // a tool-limit stop (above).
