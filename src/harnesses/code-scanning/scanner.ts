@@ -8,6 +8,7 @@ import { hunts } from "./prompts";
 import { planSource, segmentPrompt, orderedPaths, coverageSummary, segmentKey, sourcePriority } from "./coverage";
 import { buildSourceGraph } from "./source-graph";
 import { Store } from "./store";
+import { notifyScanCompleted, notifyValidatedFinding, webhookConfigFromEnv, type WebhookConfig } from "./webhook";
 import type { AgentClient, ReasoningEffort } from "./openai";
 
 export const fingerprint = (f: Candidate) => createHash("sha256").update(`${f.file}\0${f.cwe}\0${f.evidence.replace(/\s+/g, " ").trim()}`).digest("hex").slice(0, 12);
@@ -132,8 +133,9 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => 
   signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
 });
 
-export async function scan(options: { report: Report; store: Store; client: AgentClient; signal: AbortSignal; steps: number; onChange: () => void; workers?: number; context?: string; reasoning?: ReasoningEffort; control?: ScanControl; limits?: ScanLimits }): Promise<Report> {
+export async function scan(options: { report: Report; store: Store; client: AgentClient; signal: AbortSignal; steps: number; onChange: () => void; workers?: number; context?: string; reasoning?: ReasoningEffort; control?: ScanControl; limits?: ScanLimits; webhook?: WebhookConfig }): Promise<Report> {
   const { report, store, client, signal, onChange } = options;
+  const webhook = options.webhook ?? webhookConfigFromEnv();
   const execution = initializeExecution(report, options), control = options.control ?? new ScanControl();
   const limits = options.limits ?? {};
   // Agents at once: the user's ceiling, lowered while the provider rate-limits and raised again as tasks succeed.
@@ -427,7 +429,10 @@ export async function scan(options: { report: Report; store: Store; client: Agen
             candidate.severity = verdict.severity;
             candidate.validationReason = `Advocate: ${advocate?.verdict ?? "missing"} — ${advocate?.reason ?? "No assessment"}\nValidator: ${previous?.verdict ?? "missing"} — ${previous?.reason ?? "No assessment"}\nJudge: ${verdict.verdict} — ${verdict.reason}${gap ? `\nConfirmation withheld: ${gap}.` : ""}`;
             event(task.id, `${candidate.id} · ${candidate.validation}`, candidate.validation === "validated" ? "success" : candidate.validation === "uncertain" ? "warning" : undefined);
-            if (candidate.validation === "validated") addTask(`proof-${candidate.id}`, "proof", `Proof of concept ${candidate.id}`, "", [candidate.file], candidate.id);
+            if (candidate.validation === "validated") {
+              addTask(`proof-${candidate.id}`, "proof", `Proof of concept ${candidate.id}`, "", [candidate.file], candidate.id);
+              void notifyValidatedFinding(webhook, report, candidate);
+            }
             else candidate.poc = undefined;
           }
         }
@@ -565,6 +570,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
     clearInterval(checkpointTimer);
     report.finishedAt = new Date().toISOString();
     try { await save(); } finally { await release(); }
+    await notifyScanCompleted(webhook, report);
   }
   return report;
 }
