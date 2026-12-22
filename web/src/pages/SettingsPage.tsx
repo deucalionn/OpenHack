@@ -17,6 +17,7 @@ import { errorMessage, request } from "../api";
 import { routeHash } from "../App";
 import { ErrorBanner, Loading, Spinner } from "../components/ui";
 import { OpenHackAccountSettings, useOpenHackAccount } from "../components/OpenHackAccount";
+import { WebhookSettings } from "../components/WebhookSettings";
 import { Checkbox } from "../components/controls/Checkbox";
 import { installUpdate, loadUpdate, useUpdate } from "../update";
 
@@ -25,6 +26,7 @@ export const SETTINGS_TABS = [
   ["provider", "Provider"],
   ["instructions", "System instructions"],
   ["limits", "Limits"],
+  ["webhooks", "Webhooks"],
   ["workspace", "Workspace"],
   ["account", "OpenHack account"],
 ] as const;
@@ -175,6 +177,7 @@ export function SettingsPage({ tab: requested }: { tab?: string }) {
               {tab === "instructions" && <InstructionsTab settings={settings} onChange={(context) => setSettings({ ...settings, context })} onSave={(context) => void save({ context })} />}
 
               {tab === "limits" && <LimitsTab settings={settings} onChange={setSettings} onSave={save} />}
+              {tab === "webhooks" && <WebhookSettings settings={settings} onMetadata={mergeProviderMetadata} />}
               {tab === "workspace" && <WorkspaceTab settings={settings} />}
               {tab === "workspace" && <UpdatesCard settings={settings} onChange={setSettings} />}
               {tab === "account" && <OpenHackAccountSettings />}

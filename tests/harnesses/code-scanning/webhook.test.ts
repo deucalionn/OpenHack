@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
-import { notifyScanCompleted, notifyValidatedFinding, webhookConfigFromEnv } from "../../../src/harnesses/code-scanning/webhook";
+import { notifyScanCompleted, notifyValidatedFinding, sendTestWebhook, webhookConfigFromEnv } from "../../../src/harnesses/code-scanning/webhook";
 import { newReport } from "../../../src/harnesses/code-scanning/scanner";
 import type { Finding } from "../../../src/harnesses/code-scanning/types";
 
@@ -68,6 +68,37 @@ describe("scan webhooks", () => {
       const completed = JSON.parse(received[1]!.body);
       expect(completed.event).toBe("scan.completed");
       expect(completed.counts).toEqual({ total: 2, validated: 2, critical: 1, high: 0, medium: 1, low: 0 });
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("fans out across multiple enabled webhooks with per-endpoint event filters and supports test delivery", async () => {
+    const paths: string[] = [];
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        paths.push(`${new URL(req.url).pathname}:${req.headers.get("x-openhack-event")}`);
+        return new Response("ok", { status: 202 });
+      },
+    });
+    try {
+      const base = `http://127.0.0.1:${server.port}`;
+      const targets = [
+        { url: `${base}/a`, enabled: true, events: ["finding.validated" as const], minSeverity: "critical" as const },
+        { url: `${base}/b`, enabled: true, events: ["scan.completed" as const], minSeverity: "low" as const },
+        { url: `${base}/disabled`, enabled: false, events: ["finding.validated" as const, "scan.completed" as const], minSeverity: "low" as const },
+      ];
+      const report = newReport("/tmp/demo", "glm-5.3");
+      const crit = sampleFinding("critical");
+      report.findings.push(crit);
+      report.state = "complete";
+
+      expect(await notifyValidatedFinding(targets, report, crit)).toBe(true);
+      expect(await notifyScanCompleted(targets, report)).toBe(true);
+      const testRes = await sendTestWebhook({ url: `${base}/test` });
+      expect(testRes).toEqual({ ok: true, status: 202 });
+      expect(paths).toEqual(["/a:finding.validated", "/b:scan.completed", "/test:webhook.test"]);
     } finally {
       await server.stop(true);
     }

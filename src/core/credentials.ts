@@ -6,15 +6,15 @@ import { atomicJson, dataHome, isMissing, privateDirectory, processLock, regular
 import { LEGACY_CUSTOM_ID } from "../shared/providers";
 
 export const credentialProviders = ["openai", "anthropic", "morph"] as const;
-/** A key slot: one of the fixed API providers, or `custom:<endpoint id>`. */
-export type CredentialProvider = typeof credentialProviders[number] | `custom:${string}`;
-/** Saved keys, keyed by slot. Custom endpoints appear as `custom:<id>`. */
+/** A key slot: one of the fixed API providers, `custom:<endpoint id>`, or `webhook:<webhook id>`. */
+export type CredentialProvider = typeof credentialProviders[number] | `custom:${string}` | `webhook:${string}`;
+/** Saved keys, keyed by slot. Custom endpoints appear as `custom:<id>` and webhooks as `webhook:<id>`. */
 export type ApiCredentials = { openai?: string; anthropic?: string; morph?: string } & Record<string, string | undefined>;
-/** The environment variable that overrides each saved key. Custom endpoints have none. */
+/** The environment variable that overrides each saved key. Custom endpoints and webhooks have none here. */
 export const credentialVariables: Record<string, string> = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY", morph: "MORPH_API_KEY" };
-const slotSchema = z.string().refine(value => (credentialProviders as readonly string[]).includes(value) || /^custom:[a-f0-9-]{36}$/.test(value), "Unknown credential slot.");
+const slotName = (key: string) => (credentialProviders as readonly string[]).includes(key) || /^(?:custom|webhook):[a-f0-9-]{36}$/.test(key);
+const slotSchema = z.string().refine(slotName, "Unknown credential slot.");
 const keySchema = z.string().trim().min(1).max(8192).regex(/^[^\s\u0000-\u001f\u007f]+$/);
-const slotName = (key: string) => (credentialProviders as readonly string[]).includes(key) || /^custom:[a-f0-9-]{36}$/.test(key);
 const credentialsSchema = z.record(z.string(), keySchema);
 
 /** For internal provider setup only. Never put this result in an API response, report, or log. */

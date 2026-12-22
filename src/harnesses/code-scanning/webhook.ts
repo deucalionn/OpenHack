@@ -1,12 +1,17 @@
 import { createHmac } from "node:crypto";
 import { rank, type Finding, type Report, type Severity } from "./types";
+import type { WebhookEventName, WebhookTestResponse } from "../../shared/webhooks";
 
 export interface WebhookConfig {
   url: string;
   secret?: string;
   minSeverity?: Severity;
+  events?: WebhookEventName[];
+  enabled?: boolean;
   timeoutMs?: number;
 }
+
+export type WebhookTarget = WebhookConfig | WebhookConfig[];
 
 export type WebhookEvent =
   | {
@@ -38,6 +43,11 @@ export type WebhookEvent =
         low: number;
       };
       topValidated: Pick<Finding, "id" | "severity" | "cwe" | "title" | "file" | "line">[];
+    }
+  | {
+      event: "webhook.test";
+      timestamp: string;
+      message: string;
     };
 
 const VALID_SEVERITIES = new Set<Severity>(["critical", "high", "medium", "low"]);
@@ -52,9 +62,20 @@ export function webhookConfigFromEnv(env: Record<string, string | undefined> = p
   return { url, secret, minSeverity };
 }
 
+function normalizeTargets(target: WebhookTarget | undefined): WebhookConfig[] {
+  if (!target) return [];
+  const list = Array.isArray(target) ? target : [target];
+  return list.filter(item => item.enabled !== false && !!item.url?.trim());
+}
+
 /** Sends a JSON webhook event with optional HMAC-SHA256 signature and timeout. Never throws. */
 export async function sendWebhook(config: WebhookConfig | undefined, payload: WebhookEvent): Promise<boolean> {
-  if (!config?.url) return false;
+  const result = await deliverWebhook(config, payload);
+  return result.ok;
+}
+
+async function deliverWebhook(config: WebhookConfig | undefined, payload: WebhookEvent): Promise<WebhookTestResponse> {
+  if (!config?.url) return { ok: false, error: "Webhook URL is missing." };
   const body = JSON.stringify(payload);
   const headers: Record<string, string> = {
     "content-type": "application/json",
@@ -72,21 +93,33 @@ export async function sendWebhook(config: WebhookConfig | undefined, payload: We
       body,
       signal: AbortSignal.timeout(config.timeoutMs ?? 5_000),
     });
-    return response.ok;
-  } catch {
-    return false;
+    return response.ok
+      ? { ok: true, status: response.status }
+      : { ok: false, status: response.status, error: `Endpoint returned HTTP ${response.status}.` };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Request failed." };
   }
 }
 
-export function notifyValidatedFinding(
-  config: WebhookConfig | undefined,
+export function sendTestWebhook(config: WebhookConfig): Promise<WebhookTestResponse> {
+  return deliverWebhook(config, {
+    event: "webhook.test",
+    timestamp: new Date().toISOString(),
+    message: "Test event from OpenHack.",
+  });
+}
+
+export async function notifyValidatedFinding(
+  target: WebhookTarget | undefined,
   report: Report,
   finding: Finding,
 ): Promise<boolean> {
-  if (!config) return Promise.resolve(false);
-  const minSev = config.minSeverity ?? "high";
-  if (rank(finding.severity) > rank(minSev)) return Promise.resolve(false);
-  return sendWebhook(config, {
+  const configs = normalizeTargets(target).filter(cfg => {
+    if (cfg.events && !cfg.events.includes("finding.validated")) return false;
+    return rank(finding.severity) <= rank(cfg.minSeverity ?? "high");
+  });
+  if (!configs.length) return false;
+  const payload: WebhookEvent = {
     event: "finding.validated",
     timestamp: new Date().toISOString(),
     scanId: report.id,
@@ -104,13 +137,16 @@ export function notifyValidatedFinding(
       summary: finding.summary,
       impact: finding.impact,
     },
-  });
+  };
+  const results = await Promise.all(configs.map(cfg => sendWebhook(cfg, payload)));
+  return results.some(Boolean);
 }
 
-export function notifyScanCompleted(config: WebhookConfig | undefined, report: Report): Promise<boolean> {
-  if (!config) return Promise.resolve(false);
+export async function notifyScanCompleted(target: WebhookTarget | undefined, report: Report): Promise<boolean> {
+  const configs = normalizeTargets(target).filter(cfg => !cfg.events || cfg.events.includes("scan.completed"));
+  if (!configs.length) return false;
   const validated = report.findings.filter(f => f.validation === "validated");
-  return sendWebhook(config, {
+  const payload: WebhookEvent = {
     event: "scan.completed",
     timestamp: new Date().toISOString(),
     scanId: report.id,
@@ -132,5 +168,7 @@ export function notifyScanCompleted(config: WebhookConfig | undefined, report: R
     topValidated: validated.slice(0, 15).map(({ id, severity, cwe, title, file, line }) => ({
       id, severity, cwe, title, file, line,
     })),
-  });
+  };
+  const results = await Promise.all(configs.map(cfg => sendWebhook(cfg, payload)));
+  return results.some(Boolean);
 }
