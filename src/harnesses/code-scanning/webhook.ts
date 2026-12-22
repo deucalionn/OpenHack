@@ -50,17 +50,6 @@ export type WebhookEvent =
       message: string;
     };
 
-const VALID_SEVERITIES = new Set<Severity>(["critical", "high", "medium", "low"]);
-
-/** Reads webhook configuration from environment variables; returns undefined when disabled. */
-export function webhookConfigFromEnv(env: Record<string, string | undefined> = process.env): WebhookConfig | undefined {
-  const url = env.OPENHACK_WEBHOOK_URL?.trim();
-  if (!url) return undefined;
-  const rawMin = env.OPENHACK_WEBHOOK_MIN_SEVERITY?.trim().toLowerCase() as Severity | undefined;
-  const minSeverity: Severity = rawMin && VALID_SEVERITIES.has(rawMin) ? rawMin : "high";
-  const secret = env.OPENHACK_WEBHOOK_SECRET?.trim() || undefined;
-  return { url, secret, minSeverity };
-}
 
 function normalizeTargets(target: WebhookTarget | undefined): WebhookConfig[] {
   if (!target) return [];

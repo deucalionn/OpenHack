@@ -8,7 +8,7 @@ import { hunts } from "./prompts";
 import { planSource, segmentPrompt, orderedPaths, coverageSummary, segmentKey, sourcePriority } from "./coverage";
 import { buildSourceGraph } from "./source-graph";
 import { Store } from "./store";
-import { notifyScanCompleted, notifyValidatedFinding, webhookConfigFromEnv, type WebhookTarget } from "./webhook";
+import { notifyScanCompleted, notifyValidatedFinding, type WebhookTarget } from "./webhook";
 import type { AgentClient, ReasoningEffort } from "./openai";
 
 export const fingerprint = (f: Candidate) => createHash("sha256").update(`${f.file}\0${f.cwe}\0${f.evidence.replace(/\s+/g, " ").trim()}`).digest("hex").slice(0, 12);
@@ -135,7 +135,7 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => 
 
 export async function scan(options: { report: Report; store: Store; client: AgentClient; signal: AbortSignal; steps: number; onChange: () => void; workers?: number; context?: string; reasoning?: ReasoningEffort; control?: ScanControl; limits?: ScanLimits; webhook?: WebhookTarget }): Promise<Report> {
   const { report, store, client, signal, onChange } = options;
-  const webhook = options.webhook ?? webhookConfigFromEnv();
+  const webhook = options.webhook;
   const execution = initializeExecution(report, options), control = options.control ?? new ScanControl();
   const limits = options.limits ?? {};
   // Agents at once: the user's ceiling, lowered while the provider rate-limits and raised again as tasks succeed.

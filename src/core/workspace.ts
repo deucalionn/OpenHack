@@ -7,7 +7,7 @@ import { KeyRejectedError, checkEndpointKey, listProviderModels, morphCatalog, m
 import { LEGACY_CUSTOM_ID, MORPH_BASE_URL, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef } from "../shared/providers";
 import type { CustomEndpoint, ProviderModel, ProviderRef } from "../shared/providers";
 import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } from "../harnesses/code-scanning/scanner";
-import { sendTestWebhook, webhookConfigFromEnv, type WebhookConfig } from "../harnesses/code-scanning/webhook";
+import { sendTestWebhook, type WebhookConfig } from "../harnesses/code-scanning/webhook";
 import { webhookSecretKey, type WebhookTestResponse } from "../shared/webhooks";
 
 /** A scan's spend limit when Settings has none. */
@@ -343,8 +343,6 @@ export class LocalWorkspace {
         events: hook.events,
         enabled: true,
       }));
-    const fromEnv = webhookConfigFromEnv();
-    if (fromEnv && !configured.some(item => item.url === fromEnv.url)) configured.push(fromEnv);
     return configured;
   }
   /**

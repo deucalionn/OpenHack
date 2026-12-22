@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
-import { notifyScanCompleted, notifyValidatedFinding, sendTestWebhook, webhookConfigFromEnv } from "../../../src/harnesses/code-scanning/webhook";
+import { notifyScanCompleted, notifyValidatedFinding, sendTestWebhook } from "../../../src/harnesses/code-scanning/webhook";
 import { newReport } from "../../../src/harnesses/code-scanning/scanner";
 import type { Finding } from "../../../src/harnesses/code-scanning/types";
 
@@ -22,14 +22,6 @@ const sampleFinding = (severity: Finding["severity"]): Finding => ({
 });
 
 describe("scan webhooks", () => {
-  test("webhookConfigFromEnv parses env vars and defaults minSeverity to high", () => {
-    expect(webhookConfigFromEnv({})).toBeUndefined();
-    const cfg = webhookConfigFromEnv({
-      OPENHACK_WEBHOOK_URL: "http://127.0.0.1:9999/hook",
-      OPENHACK_WEBHOOK_SECRET: "top-secret",
-    });
-    expect(cfg).toEqual({ url: "http://127.0.0.1:9999/hook", secret: "top-secret", minSeverity: "high" });
-  });
 
   test("delivers signed finding.validated and scan.completed payloads and filters below minSeverity", async () => {
     const received: { event: string | null; sig: string | null; auth: string | null; body: string }[] = [];
