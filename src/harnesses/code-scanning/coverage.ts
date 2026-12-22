@@ -3,9 +3,9 @@ import type { Project } from "./project";
 import type { Report, SourceSegment } from "./types";
 
 export function sourcePriority(path: string) {
-  if (/(^|\/)(test[s]?|__tests__|docs|fixtures)(\/|\.)/.test(path) || /\.(md|test\.[jt]sx?|spec\.[jt]sx?)$/.test(path)) return 3;
-  if (/^(package\.json|pyproject\.toml|go\.mod|Cargo\.toml|Gemfile|composer\.json|.*config\.[cm]?[jt]s)$/.test(basename(path))) return 0;
-  if (/(^|\/)(auth|middleware|api|routes|controllers|server|services|lib)(\/|\.)/.test(path)) return 1;
+  if (/(^|\/)(test[s]?|__tests__|docs|fixtures|benches|mocks?)(\/|\.)/.test(path) || /(\.md|\.test\.[jt]sx?|\.spec\.[jt]sx?|\.t\.sol|_test\.go)$/.test(path)) return 3;
+  if (/^(package\.json|pyproject\.toml|go\.mod|Cargo\.toml|Gemfile|composer\.json|foundry\.toml|Anchor\.toml|.*config\.[cm]?[jt]s)$/.test(basename(path))) return 0;
+  if (/(^|\/)(auth|middleware|api|routes|controllers|server|services|lib|contracts|pallets|programs|consensus|bft|rpc|evmrpc|precompiles|bootloader|verifier|vault|bridge)(\/|\.)/.test(path)) return 1;
   return 2;
 }
 export const orderedPaths = (project: Project) => [...project.files.keys()].sort((a, b) => sourcePriority(a) - sourcePriority(b) || a.localeCompare(b));

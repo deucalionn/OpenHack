@@ -5,15 +5,46 @@ import type { Project } from "./project";
 export function buildSourceGraph(project: Project) {
   const imports = new Map<string, Set<string>>(), callers = new Map<string, Set<string>>();
   const routes = new Map<string, {method:string;line:number}[]>();
+  const link = (path: string, targets: Set<string>, target: string | undefined) => {
+    if (!target || target === path) return false;
+    targets.add(target);
+    const set = callers.get(target) ?? new Set<string>();
+    set.add(path);
+    callers.set(target, set);
+    return true;
+  };
   for (const [path, source] of project.files) {
     const targets = new Set<string>();
+    const dir = posix.dirname(path);
     for (const m of source.matchAll(/(?:from\s*|require\s*\(\s*|import\s*\(\s*|import\s*)["']([^"']+)["']/g)) {
       const spec = m[1]!;
-      const bases = spec.startsWith(".") ? [posix.normalize(posix.join(posix.dirname(path),spec))] : spec.startsWith("@/") ? [spec.slice(2),"src/"+spec.slice(2)] : [];
+      const bases = spec.startsWith(".")
+        ? [posix.normalize(posix.join(dir, spec))]
+        : spec.startsWith("@/")
+          ? [spec.slice(2), "src/" + spec.slice(2)]
+          : spec.endsWith(".sol")
+            ? [posix.normalize(spec), "src/" + posix.normalize(spec)]
+            : [];
       for (const base of bases) {
-        const target = [base,...[".ts",".tsx",".js",".jsx","/index.ts","/index.tsx","/index.js"].map(s=>base+s)].find(p=>project.files.has(p));
-        if (!target) continue;
-        targets.add(target); const set=callers.get(target)??new Set<string>();set.add(path);callers.set(target,set);break;
+        const target = [base, ...[".ts", ".tsx", ".js", ".jsx", ".sol", "/index.ts", "/index.tsx", "/index.js"].map(s => base + s)].find(p => project.files.has(p));
+        if (link(path, targets, target)) break;
+      }
+    }
+    if (path.endsWith(".rs")) {
+      const crateRoot = path.includes("/src/") ? path.slice(0, path.indexOf("/src/") + 5) : path.startsWith("src/") ? "src/" : "";
+      for (const m of source.matchAll(/\bmod\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*;/g)) {
+        const modName = m[1]!;
+        const target = [posix.join(dir, `${modName}.rs`), posix.join(dir, modName, "mod.rs")].find(p => project.files.has(p));
+        link(path, targets, target);
+      }
+      for (const m of source.matchAll(/\buse\s+crate::([a-zA-Z0-9_:]+)/g)) {
+        const parts = m[1]!.split("::");
+        for (let len = parts.length; len >= 1; len--) {
+          const rel = parts.slice(0, len).join("/");
+          const base = crateRoot ? posix.join(crateRoot, rel) : rel;
+          const target = [`${base}.rs`, posix.join(base, "mod.rs")].find(p => project.files.has(p));
+          if (link(path, targets, target)) break;
+        }
       }
     }
     imports.set(path,targets);
