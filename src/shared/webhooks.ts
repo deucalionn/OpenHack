@@ -6,7 +6,19 @@ export type WebhookEventName = (typeof webhookEventNames)[number];
 export const webhookSeverityNames = ["critical", "high", "medium", "low"] as const;
 export type WebhookSeverity = (typeof webhookSeverityNames)[number];
 
+export const webhookProviderNames = ["openbot", "generic"] as const;
+export type WebhookProvider = (typeof webhookProviderNames)[number];
+
 export const webhookSecretKey = (id: string) => `webhook:${id}` as const;
+
+export function isOpenBotWebhookUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === "signal.openbot.run" || host.endsWith(".openbot.run");
+  } catch {
+    return false;
+  }
+}
 
 export const webhookEndpointSchema = z.object({
   id: z.string().uuid(),
@@ -19,6 +31,7 @@ export const webhookEndpointSchema = z.object({
       return false;
     }
   }, "Webhook URL must start with http:// or https://."),
+  provider: z.enum(webhookProviderNames).optional(),
   enabled: z.boolean(),
   events: z.array(z.enum(webhookEventNames)).min(1, "Select at least one event."),
   minSeverity: z.enum(webhookSeverityNames),

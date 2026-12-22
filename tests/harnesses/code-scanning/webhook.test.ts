@@ -101,4 +101,44 @@ describe("scan webhooks", () => {
     const ok = await notifyScanCompleted({ url: "http://127.0.0.1:1/unreachable", timeoutMs: 500 }, report);
     expect(ok).toBe(false);
   });
+
+  test("signs OpenBot webhooks with x-openbot-timestamp, x-openbot-delivery-id, x-openbot-signature and envelope", async () => {
+    const received: { ts: string | null; id: string | null; sig: string | null; auth: string | null; body: string }[] = [];
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const body = await req.text();
+        received.push({
+          ts: req.headers.get("x-openbot-timestamp"),
+          id: req.headers.get("x-openbot-delivery-id"),
+          sig: req.headers.get("x-openbot-signature"),
+          auth: req.headers.get("authorization"),
+          body,
+        });
+        return new Response("ok", { status: 200 });
+      },
+    });
+    try {
+      const secret = "openbot-test-secret";
+      const res = await sendTestWebhook({
+        url: `http://127.0.0.1:${server.port}/v1/webhooks/test`,
+        provider: "openbot",
+        secret,
+      });
+      expect(res.ok).toBe(true);
+      expect(received).toHaveLength(1);
+      const req = received[0]!;
+      expect(req.auth).toBeNull();
+      expect(req.ts).toMatch(/^\d+$/);
+      expect(req.id).toMatch(/^openhack-/);
+      const expectedSig = "sha256=" + createHmac("sha256", secret).update(`${req.ts}.${req.id}.${req.body}`).digest("hex");
+      expect(req.sig).toBe(expectedSig);
+      const parsed = JSON.parse(req.body);
+      expect(parsed.type).toBe("webhook.test");
+      expect(typeof parsed.occurredAt).toBe("string");
+      expect(parsed.data.message).toBe("Test event from OpenHack.");
+    } finally {
+      server.stop(true);
+    }
+  });
 });

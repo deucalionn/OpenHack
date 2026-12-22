@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from "react";
 import type { SettingsResponse, SettingsView } from "../../../src/shared/contracts";
 import {
+  isOpenBotWebhookUrl,
   webhookEndpointSchema,
   type WebhookEndpoint,
   type WebhookEventName,
+  type WebhookProvider,
   type WebhookSeverity,
   type WebhookTestResponse,
 } from "../../../src/shared/webhooks";
@@ -17,10 +19,16 @@ type Draft = Omit<WebhookEndpoint, "id">;
 const EMPTY_DRAFT: Draft = {
   name: "",
   url: "",
+  provider: "openbot",
   enabled: true,
   events: ["finding.validated", "scan.completed"],
   minSeverity: "high",
 };
+
+const PROVIDER_OPTIONS: { value: WebhookProvider; label: string }[] = [
+  { value: "openbot", label: "OpenBot (x-openbot-signature)" },
+  { value: "generic", label: "Generic (Bearer + x-openhack-signature-256)" },
+];
 
 const SEVERITY_OPTIONS: { value: WebhookSeverity; label: string }[] = [
   { value: "critical", label: "Critical only" },
@@ -57,7 +65,9 @@ function WebhookDialog({
   onMetadata: (settings: SettingsView) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState<Draft>(existing ?? EMPTY_DRAFT);
+  const initialDraft = (hook?: WebhookEndpoint): Draft =>
+    hook ? { ...hook, provider: hook.provider ?? (isOpenBotWebhookUrl(hook.url) ? "openbot" : "generic") } : EMPTY_DRAFT;
+  const [draft, setDraft] = useState<Draft>(initialDraft(existing));
   const [secret, setSecret] = useState("");
   const [clearSecret, setClearSecret] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -174,13 +184,30 @@ function WebhookDialog({
             <span>Endpoint URL</span>
             <Input
               value={draft.url}
-              onChange={event => setDraft(current => ({ ...current, url: event.target.value }))}
+              onChange={event => {
+                const nextUrl = event.target.value;
+                setDraft(current => ({
+                  ...current,
+                  url: nextUrl,
+                  provider: isOpenBotWebhookUrl(nextUrl) ? "openbot" : current.provider,
+                }));
+              }}
               placeholder="https://signal.openbot.run/v1/webhooks/..."
               spellCheck={false}
               inputMode="url"
               disabled={busy}
             />
           </label>
+          <div className="field">
+            <span className="field-label">Signature format</span>
+            <Select
+              aria-label="Signature format"
+              value={draft.provider ?? "generic"}
+              onValueChange={value => setDraft(current => ({ ...current, provider: value as WebhookProvider }))}
+              options={PROVIDER_OPTIONS}
+              disabled={busy}
+            />
+          </div>
           <div className="field">
             <span className="field-label">Events</span>
             <div className="settings-rows">
