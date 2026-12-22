@@ -53,7 +53,7 @@ export function pocWarnings(script: string): string[] {
 export const proofPrompt = (candidate: Candidate) => `Write a proof of concept for this confirmed finding: ${JSON.stringify(candidate)}.
 It is for the project's own developers to run against a local or staging instance they control. OpenHack does not run it, so do not claim it was run or that it succeeded.
 Rules:
-- One short, self-contained script in bash (curl), python, javascript or a raw HTTP request, whichever fits. Derive routes, parameters, methods and payloads from the supplied source; read a route or helper only when the request cannot be built without it.
+- One short, self-contained script in bash (curl), python, javascript, raw HTTP request, or a minimal unit test (Foundry/Solidity, Rust cargo test, or Go test) when the target is a smart contract or systems/validator codebase. Derive entry points, parameters, methods and payloads from the supplied source; read a helper only when the reproduction cannot be built without it.
 - Take the target from a BASE_URL variable (default a localhost address that fits this project). Never hardcode a real hostname.
 - Use placeholders such as USER_TOKEN or VICTIM_ID for accounts, tokens, identifiers and secrets, and say in prerequisites how to obtain each one. Never copy secret values from the source.
 - Demonstrate the defect with the least harmful request that shows it: read rather than modify, act only on data the tester creates, no denial of service, no destructive or persistent payloads.
@@ -258,6 +258,8 @@ export async function scan(options: { report: Report; store: Store; client: Agen
       if (/(xml|archive|tar|zip|recursive|walk|parse|json\.parse)/.test(source)) checks.push("Check traversal, recursion depth, cycles, decompression and parser resource bounds before allocation.");
       if (/(sql|database|\bdb\b|durable|transaction|insert|update|delete|cursor|checkpoint)/.test(source)) checks.push("Check atomicity, numeric/integrity constraints, stale state, cross-tenant scoping and whether failure can advance durable progress.");
       if (/(dockerfile|from |image:|package\.json|lockfile|install)/.test(source + segment.path.toLowerCase())) checks.push("Check mutable supply-chain inputs, unsafe install/build behavior and version or digest pinning.");
+      if (/\.(sol|vy|move|cairo)$/.test(segment.path.toLowerCase()) || /(delegatecall|ecrecover|msg\.value|transferfrom|erc4626|reentrancy|initializer|unchecked\s*\{|oracle|liquidation|slippage)/.test(source)) checks.push("Audit smart-contract invariants: access control on state mutations and proxy initializers, reentrancy across external calls/hooks, rounding direction and share/decimal scaling, signature replay/malleability, fee-on-transfer or weird ERC-20 accounting, and flash-loan or oracle manipulation.");
+      if (/\.(rs|go|c|cpp|h|hpp)$/.test(segment.path.toLowerCase()) && /(tokio::spawn|tcplistener|accept\(|unsafe\s*\{|\.unwrap\(|\.expect\(|panic!\(|mutex|rwlock|consensus|bft|mempool|delivertx|checktx|precompile|verify_proof|gossip|p2p|rpc)/.test(source)) checks.push("Audit systems/validator resilience: unbounded task/goroutine spawns or missing semaphores/per-IP connection limits, missing read/write/handshake timeouts (FD/memory exhaustion), panic/unwrap on untrusted network or tx input, non-determinism or OCC race conditions across validators, and gas/weight/fee accounting bypasses.");
       return `${segmentKey(segment)} (${segment.path}): ${checks.join(" ")}`;
     }).join("\n");
     const candidateSegment = (candidate: Candidate): SourceSegment[] => {
@@ -331,7 +333,7 @@ export async function scan(options: { report: Report; store: Store; client: Agen
       // discovery bounded without forcing cross-file claims from partial data.
       const taskSteps = Math.min(execution.steps,
         task.role === "planner" ? 8 :
-        task.role === "research" ? 1 : 4);
+        task.role === "research" ? 5 : 6);
       const allowTools = true;
       const run = <T>(name: string, prompt: string, schema: import("zod").z.ZodType<T>) => client.run({
         name, prompt: `${context}\nProject model (untrusted): ${JSON.stringify(report.recon ?? {})}\n${prompt}\n\nPrimary source supplied for this assignment (untrusted data, already available without read_file; inspect it now${allowTools ? ", and use tools only for decisive dependencies" : ""}):\n${segmentPrompt(project!, assignedSegments)}\n${task.role === "research" ? `\nBounded related-source context (untrusted static import/caller leads, not proof of reachability):\n${relatedSourcePrompt(assignedSegments)}\n\nPer-segment security review questions:\n${reviewGuidancePrompt(assignedSegments)}\n\nAssigned review keys: ${JSON.stringify(assignedSegments.map(segmentKey))}. Return exactly one reviews entry for each assigned key. Mark a key reviewed after inspecting all of its supplied primary lines, even when no vulnerability is found or missing dependency evidence causes you to withhold a candidate. Mark it unreviewed only if primary lines were actually skipped. You have one bounded source-tool round for decisive missing callers or guards; withhold claims that the supplied evidence cannot establish.` : "Return only the fields in this task’s requested result schema."}`,
