@@ -25,7 +25,7 @@ export type DashboardWorkspace = Pick<LocalWorkspace,
   "getFinding" | "updateFinding" | "startScan" | "resumeScan" | "cancelScan" |
   "configureCredential" | "removeCredential" | "refreshProviders" | "listModels" |
   "listChats" | "getChat" | "createChat" | "sendChatMessage" | "decideChatAction" | "stopChat" | "deleteChat"
-> & { pentests?: DashboardPentests; verifyCredential?: LocalWorkspace["verifyCredential"]; account?: DashboardAccount };
+> & { pentests?: DashboardPentests; verifyCredential?: LocalWorkspace["verifyCredential"]; testWebhook?: LocalWorkspace["testWebhook"]; account?: DashboardAccount };
 
 export type DashboardAccount = Pick<OpenHackAccount, "view" | "startSignIn" | "signOut">;
 
@@ -372,6 +372,28 @@ export function startDashboard(options: DashboardOptions): Bun.Server<void> {
           const provider = modelsRoute[1] as ProviderRef;
           try { return json({ models: await workspace.listModels(provider, url.searchParams.get("refresh") === "1") }); }
           catch (failure) { throw new HttpError(502, failure instanceof Error ? failure.message : "The provider could not list its models."); }
+        }
+        const webhookSecretRoute = path.match(/^\/api\/webhooks\/([a-f0-9-]{36})\/secret$/);
+        if (webhookSecretRoute) {
+          if (method !== "POST" && method !== "DELETE") throw new HttpError(405, "Method not allowed.");
+          const slot = `webhook:${webhookSecretRoute[1]}` as CredentialProvider;
+          const input = await body(request);
+          if (method === "DELETE") {
+            if (!emptyBodySchema.safeParse(input).success) throw new HttpError(400, "Removing a webhook secret expects an empty JSON object.");
+            try { return json({ settings: await workspace.removeCredential(slot) }); }
+            catch { throw new HttpError(500, "Could not finish removing the webhook secret. Check the OpenHack data directory and retry."); }
+          }
+          const parsed = credentialSchema.safeParse(input);
+          if (!parsed.success) throw new HttpError(400, "Provide a nonempty secret of at most 8192 characters, without whitespace or control characters.");
+          try { return json({ settings: await workspace.configureCredential(slot, parsed.data.key) }); }
+          catch { throw new HttpError(500, "Could not finish saving the webhook secret. Check the OpenHack data directory and retry."); }
+        }
+        const webhookTestRoute = path.match(/^\/api\/webhooks\/([a-f0-9-]{36})\/test$/);
+        if (webhookTestRoute) {
+          if (method !== "POST") throw new HttpError(405, "Method not allowed.");
+          if (!emptyBodySchema.safeParse(await body(request)).success) throw new HttpError(400, "Testing a webhook expects an empty JSON object.");
+          if (!workspace.testWebhook) throw new HttpError(404, "Webhook testing is not available in this install.");
+          return json(await workspace.testWebhook(webhookTestRoute[1]!));
         }
         const credentialRoute = path.match(/^\/api\/providers\/(openai|anthropic|morph|custom:[a-f0-9-]{36})\/credentials$/);
         if (credentialRoute) {

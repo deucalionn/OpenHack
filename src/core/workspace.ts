@@ -7,6 +7,8 @@ import { KeyRejectedError, checkEndpointKey, listProviderModels, morphCatalog, m
 import { LEGACY_CUSTOM_ID, MORPH_BASE_URL, customEndpointSchema, customKeyName, providerLabel, customRef, customRefId, isCustomRef } from "../shared/providers";
 import type { CustomEndpoint, ProviderModel, ProviderRef } from "../shared/providers";
 import { initializeExecution, newReport, scan, ScanControl, type ScanLimits } from "../harnesses/code-scanning/scanner";
+import { sendTestWebhook, type WebhookConfig } from "../harnesses/code-scanning/webhook";
+import { webhookSecretKey, type WebhookTestResponse } from "../shared/webhooks";
 
 /** A scan's spend limit when Settings has none. */
 const DEFAULT_SCAN_USD = 50;
@@ -313,7 +315,35 @@ export class LocalWorkspace {
     const credentials = await readCredentials(this.home);
     const effective = effectiveCredentials(credentials);
     const apiKeyConfigured = (settings.provider === "openai" || settings.provider === "anthropic" || settings.provider === "morph") && !!effective[settings.provider];
-    return {...settings, home: this.home, apiKeyConfigured, providers: await providerStatuses(false, credentials, settings.customEndpoints ?? [])};
+    const webhookSecretsConfigured = Object.fromEntries(
+      (settings.webhooks ?? []).map(hook => [hook.id, !!credentials[webhookSecretKey(hook.id)]]),
+    );
+    return {...settings, home: this.home, apiKeyConfigured, providers: await providerStatuses(false, credentials, settings.customEndpoints ?? []), webhookSecretsConfigured};
+  }
+  async testWebhook(id: string): Promise<WebhookTestResponse> {
+    const settings = await this.getConfiguration();
+    const hook = settings.webhooks?.find(item => item.id === id);
+    if (!hook) throw new Error(`Webhook ${id} not found.`);
+    const credentials = await readCredentials(this.home);
+    return sendTestWebhook({
+      url: hook.url,
+      secret: credentials[webhookSecretKey(hook.id)],
+      minSeverity: hook.minSeverity,
+      events: hook.events,
+      enabled: true,
+    });
+  }
+  private resolveWebhooks(settings: Settings, credentials: ApiCredentials): WebhookConfig[] {
+    const configured: WebhookConfig[] = (settings.webhooks ?? [])
+      .filter(hook => hook.enabled)
+      .map(hook => ({
+        url: hook.url,
+        secret: credentials[webhookSecretKey(hook.id)],
+        minSeverity: hook.minSeverity,
+        events: hook.events,
+        enabled: true,
+      }));
+    return configured;
   }
   /**
    * Checks a key before it is saved by listing the provider's models with it.
@@ -330,12 +360,12 @@ export class LocalWorkspace {
   }
   async configureCredential(provider: CredentialProvider, key: string): Promise<SettingsView> {
     await saveCredential(this.home, provider, key);
-    this.modelCache.delete(provider);
+    if (!provider.startsWith("webhook:")) this.modelCache.delete(provider as ProviderRef);
     return this.getSettings();
   }
   async removeCredential(provider: CredentialProvider): Promise<SettingsView> {
     await deleteSavedCredential(this.home, provider);
-    this.modelCache.delete(provider);
+    if (!provider.startsWith("webhook:")) this.modelCache.delete(provider as ProviderRef);
     return this.getSettings();
   }
   async refreshProviders() {
@@ -417,7 +447,7 @@ export class LocalWorkspace {
       report.provider = settings.provider;
       initializeExecution(report, settings);
       await new Store(root, this.home).save(report);
-      this.launch(report, settings, client, await this.scanLimits(settings));
+      this.launch(report, settings, client, await this.scanLimits(settings), this.resolveWebhooks(settings, credentials));
       return structuredClone(report);
     });
   }
@@ -436,7 +466,7 @@ export class LocalWorkspace {
       const client = this.clientFactory(settings, effectiveCredentials(credentials));
       report.execution.steps = settings.steps;
       report.state = "running"; report.phase = "Resuming scan"; report.finishedAt = undefined; report.error = undefined; report.paused = undefined;
-      this.launch(report, settings, client, await this.scanLimits(settings));
+      this.launch(report, settings, client, await this.scanLimits(settings), this.resolveWebhooks(settings, credentials));
       return structuredClone(report);
     });
   }
@@ -451,12 +481,12 @@ export class LocalWorkspace {
     else if (!cli) prices = await this.pentests.priceFor(settings.model);
     return {...(cli ? {maxConcurrent: 8} : {}), spendUsd: settings.maxScanUsd ?? DEFAULT_SCAN_USD, ...(prices ? {prices} : {})};
   }
-  private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}): void {
+  private launch(report: Report, settings: Settings, client: AgentClient, limits: ScanLimits = {}, webhooks: WebhookConfig[] = []): void {
     const abort = new AbortController(), control = new ScanControl();
     const store = new Store(report.root, this.home);
     const entry: ActiveScan = {report, abort, control, done: Promise.resolve(report)};
     this.active.set(report.id, entry);
-    entry.done = scan({report, store, client, signal: abort.signal, control, ...settings, limits, onChange() {}})
+    entry.done = scan({report, store, client, signal: abort.signal, control, ...settings, limits, webhook: webhooks, onChange() {}})
       .catch(error => {
         // Lock acquisition can fail before the scanner's own error handler. Never overwrite another owner's report.
         report.state = "failed"; report.phase = "Scan could not start";
