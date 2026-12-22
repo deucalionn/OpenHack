@@ -327,6 +327,7 @@ export class LocalWorkspace {
     const credentials = await readCredentials(this.home);
     return sendTestWebhook({
       url: hook.url,
+      provider: hook.provider,
       secret: credentials[webhookSecretKey(hook.id)],
       minSeverity: hook.minSeverity,
       events: hook.events,
@@ -338,6 +339,7 @@ export class LocalWorkspace {
       .filter(hook => hook.enabled)
       .map(hook => ({
         url: hook.url,
+        provider: hook.provider,
         secret: credentials[webhookSecretKey(hook.id)],
         minSeverity: hook.minSeverity,
         events: hook.events,

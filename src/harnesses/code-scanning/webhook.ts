@@ -1,9 +1,12 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { rank, type Finding, type Report, type Severity } from "./types";
-import type { WebhookEventName, WebhookTestResponse } from "../../shared/webhooks";
+import { isOpenBotWebhookUrl, type WebhookEventName, type WebhookProvider, type WebhookTestResponse } from "../../shared/webhooks";
+
+const MAX_OPENBOT_BODY_BYTES = 65_536;
 
 export interface WebhookConfig {
   url: string;
+  provider?: WebhookProvider;
   secret?: string;
   minSeverity?: Severity;
   events?: WebhookEventName[];
@@ -65,16 +68,49 @@ export async function sendWebhook(config: WebhookConfig | undefined, payload: We
 
 async function deliverWebhook(config: WebhookConfig | undefined, payload: WebhookEvent): Promise<WebhookTestResponse> {
   if (!config?.url) return { ok: false, error: "Webhook URL is missing." };
-  const body = JSON.stringify(payload);
+  const provider: WebhookProvider = config.provider ?? (isOpenBotWebhookUrl(config.url) ? "openbot" : "generic");
+  const ts = String(Math.floor(Date.now() / 1000));
+  const deliveryId = `openhack-${randomUUID()}`;
+
+  let body: string;
   const headers: Record<string, string> = {
     "content-type": "application/json",
-    "x-openhack-event": payload.event,
   };
-  if (config.secret) {
-    const sig = createHmac("sha256", config.secret).update(body).digest("hex");
-    headers["x-openhack-signature-256"] = `sha256=${sig}`;
-    headers["authorization"] = `Bearer ${config.secret}`;
+
+  if (provider === "openbot") {
+    const { event, timestamp, ...data } = payload;
+    let envelope: { type: string; occurredAt: string; data: unknown } = {
+      type: event,
+      occurredAt: timestamp,
+      data,
+    };
+    body = JSON.stringify(envelope);
+    if (Buffer.byteLength(body, "utf8") > MAX_OPENBOT_BODY_BYTES) {
+      envelope = {
+        type: event,
+        occurredAt: timestamp,
+        data: { truncated: true, summary: JSON.stringify(data).slice(0, 4096) },
+      };
+      body = JSON.stringify(envelope);
+    }
+    headers["x-openbot-timestamp"] = ts;
+    headers["x-openbot-delivery-id"] = deliveryId;
+    if (config.secret) {
+      const sig = createHmac("sha256", config.secret).update(`${ts}.${deliveryId}.${body}`).digest("hex");
+      headers["x-openbot-signature"] = `sha256=${sig}`;
+    }
+  } else {
+    body = JSON.stringify(payload);
+    headers["x-openhack-event"] = payload.event;
+    headers["x-openhack-timestamp"] = ts;
+    headers["x-openhack-delivery-id"] = deliveryId;
+    if (config.secret) {
+      const sig = createHmac("sha256", config.secret).update(body).digest("hex");
+      headers["x-openhack-signature-256"] = `sha256=${sig}`;
+      headers["authorization"] = `Bearer ${config.secret}`;
+    }
   }
+
   try {
     const response = await fetch(config.url, {
       method: "POST",
@@ -82,9 +118,13 @@ async function deliverWebhook(config: WebhookConfig | undefined, payload: Webhoo
       body,
       signal: AbortSignal.timeout(config.timeoutMs ?? 5_000),
     });
-    return response.ok
-      ? { ok: true, status: response.status }
-      : { ok: false, status: response.status, error: `Endpoint returned HTTP ${response.status}.` };
+    if (response.ok) return { ok: true, status: response.status };
+    const snippet = (await response.text().catch(() => "")).trim().slice(0, 200);
+    return {
+      ok: false,
+      status: response.status,
+      error: snippet ? `HTTP ${response.status}: ${snippet}` : `Endpoint returned HTTP ${response.status}.`,
+    };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Request failed." };
   }
